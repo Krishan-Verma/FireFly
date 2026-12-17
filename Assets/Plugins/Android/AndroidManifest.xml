@@ -15,5 +15,10 @@
             </intent-filter>
             <meta-data android:name="unityplayer.UnityActivity" android:value="true" />
         </activity>
+        <!-- Google's ad screen: lets it draw into the camera cutout as the game does (theme in
+             FireFlyAdTheme.androidlib), so the game doesn't show beside the ad on notched phones. -->
+        <activity android:name="com.google.android.gms.ads.AdActivity"
+                  android:theme="@style/FireFlyAdActivityTheme"
+                  tools:replace="android:theme" />
     </application>
 </manifest>

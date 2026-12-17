@@ -53,11 +53,10 @@ public class GameManager : MonoBehaviour
     public PlayerManager player;
 
     int heartbeat = 6;
-    int count = 0;
-    float velocity;
-    const int delay = 500;
     float lastInvisibleTime;
     float invisiblityTime;
+    float runTime;
+    Canvas gameCanvas;
 
     public int live;
     public int scoreCount = 0;
@@ -66,7 +65,42 @@ public class GameManager : MonoBehaviour
 
     public int scoreIncrement=1;
     public int coinIncrement = 1;
+    [Tooltip("Set by the game while it runs: the current scroll velocity in screen pixels per second (negative is leftwards).")]
     public float speed = -200;
+
+    // Tuning values are in reference units: pixels on the Canvas Scaler's 1500 x 1000 reference screen.
+    // Scale converts them to the real screen, so the game plays the same on every screen size and shape.
+    [Header("Difficulty (reference units)")]
+    [Tooltip("Scroll speed when a run starts.")]
+    public float startSpeed = 300f;
+    [Tooltip("Scroll speed once the difficulty ramp is complete.")]
+    public float maxSpeed = 700f;
+    [Tooltip("Seconds of play to go from the start difficulty to the max difficulty.")]
+    public float rampDuration = 150f;
+    [Tooltip("Distance between obstacles when a run starts.")]
+    public float startObstacleGap = 1200f;
+    [Tooltip("Distance between obstacles at max difficulty.")]
+    public float minObstacleGap = 900f;
+
+    [Header("Plane (reference units)")]
+    [Tooltip("Upward speed each tap gives the plane.")]
+    public float jumpSpeed = 265f;
+    [Tooltip("How fast the plane's fall speeds up, per second.")]
+    public float gravity = 235f;
+    [Tooltip("Fastest the plane can fall.")]
+    public float maxFallSpeed = 400f;
+    [Tooltip("Seconds a tap takes to swing the plane from its fastest fall into a full climb. 0 flips it instantly.")]
+    public float pullUpTime = 0.1f;
+
+    const float extrasGap = 300f;
+
+    // Screen pixels per reference unit, matching how the canvas scales the game's sprites.
+    public static float Scale { get; private set; } = 1f;
+
+    // 0 when a run starts, rising to 1 after rampDuration seconds of play.
+    float Difficulty => Mathf.Clamp01(runTime / rampDuration);
+    // Current scroll speed in reference units per second.
+    float CurrentSpeed => Mathf.Lerp(startSpeed, maxSpeed, Difficulty);
     public bool GodMode = false;
     public bool IsDead = false;
     private bool Spawning=true;
@@ -78,12 +112,13 @@ public class GameManager : MonoBehaviour
 
     private void Awake()
     {
+        // Set first: the player and power-ups created below read it.
+        Instance = this;
+        Canvas canvas = SpawnPos.GetComponentInParent<Canvas>();
+        gameCanvas = canvas != null ? canvas.rootCanvas : null;
         PowerUpPos=new Vector2(-365f,345f);
         PlayerObj=Instantiate(Players[PlayerPrefs.GetInt("PlayerNo", 0)], SpawnPos.transform, false);
-        speed *= (Screen.width / Screen.height);
-        velocity = speed/10;
         scoreCount = 0;
-        Instance = this;
         audioSource = GetComponent<AudioSource>();
         invisiblityTime = 3f;
         AddPlayerAbility(PlayerPrefs.GetInt("PlayerNo", 0));
@@ -153,12 +188,23 @@ public class GameManager : MonoBehaviour
     void Start()
     {
         Music();
+        UpdateSpeed();
 
-        StartCoroutine(Spawner(nameof(GenerateObstical), 1f,4f));
-        StartCoroutine(Spawner(nameof(GenerateEnemies), 100f, 200f));
-        StartCoroutine(Spawner(nameof(GenerateCoins), 1f, 5f));
-        StartCoroutine(Spawner(nameof(GenerateExtras), 0f, 1f));
-        StartCoroutine(Spawner(nameof(GenerateRandomPowerUps),10f,35f));
+        // Obstacles and scenery are spaced by distance, so they keep their spacing as the speed rises;
+        // obstacles also bunch up as the difficulty ramps.
+        StartCoroutine(SpawnRepeatedly(GenerateObstical, 1f,
+            () => Mathf.Lerp(startObstacleGap, minObstacleGap, Difficulty) * Random.Range(0.85f, 1.15f) / CurrentSpeed));
+        StartCoroutine(SpawnRepeatedly(GenerateExtras, 0f, () => extrasGap / CurrentSpeed));
+        StartCoroutine(SpawnRepeatedly(GenerateCoins, 1f, () => 5f));
+        StartCoroutine(SpawnRepeatedly(GenerateEnemies, 30f, () => Random.Range(45f, 75f)));
+        StartCoroutine(SpawnRepeatedly(GenerateRandomPowerUps, 10f, () => Random.Range(25f, 40f)));
+    }
+
+    void UpdateSpeed()
+    {
+        if (gameCanvas != null)
+            Scale = gameCanvas.scaleFactor;
+        speed = -CurrentSpeed * Scale;
     }
 
     private void Update()
@@ -174,15 +220,12 @@ public class GameManager : MonoBehaviour
     private void FixedUpdate()
     {
         if (!IsDead)
-            scoreCount += scoreIncrement;
-
-
-        if (scoreCount % delay == 0 && scoreCount / delay > count)
         {
-            count++;
-            speed += velocity;
-  
+            scoreCount += scoreIncrement;
+            // Difficulty follows time played, not score, so score boosts don't change it.
+            runTime += Time.fixedDeltaTime;
         }
+        UpdateSpeed();
 
         if(score2xSlider.GetComponent<Slider>().value>0) {
             
@@ -205,67 +248,73 @@ public class GameManager : MonoBehaviour
 
     }
 
+    // Spawns a prefab that scrolls left at speedFactor times the current scroll speed.
+    void Launch(GameObject prefab, Vector3 position, Quaternion rotation, Transform parent, float speedFactor = 1f)
+    {
+        GameObject spawned = Instantiate(prefab, position, rotation, parent);
+        // Smooths movement between physics steps, including the coins inside a coin group.
+        foreach (Rigidbody2D child in spawned.GetComponentsInChildren<Rigidbody2D>())
+            child.interpolation = RigidbodyInterpolation2D.Interpolate;
+        // A coin group has no body of its own: each coin sets its own speed (CoinManager).
+        Rigidbody2D body = spawned.GetComponent<Rigidbody2D>();
+        if (body != null)
+            body.linearVelocity = new Vector2(speed * speedFactor, 0f);
+    }
+
+    // A random point in the middle band of the screen, from minX (a fraction of the width) to the right edge.
+    static Vector3 RandomPickupPosition(float minX)
+    {
+        return new Vector3(Random.Range(Screen.width * minX, Screen.width), Random.Range(Screen.height / 4f, Screen.height / 1.5f), 0f);
+    }
+
     void GenerateObstical()
     {
         int randIndex = Random.Range(0, Obsticals.Length);
         float obsHeight = (randIndex < 9) ? Screen.height / 6f : Screen.height/1.5f;
-        Instantiate(Obsticals[randIndex], new Vector3(Screen.width, obsHeight, 0f), Obsticals[randIndex].transform.rotation, SpawnPos.transform).GetComponent<Rigidbody2D>().linearVelocity = new Vector2(speed, 0f);
-       
+        Launch(Obsticals[randIndex], new Vector3(Screen.width, obsHeight, 0f), Obsticals[randIndex].transform.rotation, SpawnPos.transform);
     }
+
     void GenerateEnemies()
     {
         float obsHeight = Screen.height / 1.5f;
-        Instantiate(Enemies[index], new Vector3(Screen.width, obsHeight, 0f), Enemies[index].transform.rotation, SpawnPos.transform).GetComponent<Rigidbody2D>().linearVelocity = new Vector2(speed, 0f);
-        index++;
-
-        if (index % Enemies.Length == 0)
-        {
-            index = 0;
-        }
+        Launch(Enemies[index], new Vector3(Screen.width, obsHeight, 0f), Enemies[index].transform.rotation, SpawnPos.transform);
+        index = (index + 1) % Enemies.Length;
     }
-
-
 
     void GenerateExtras()
     {
-       int randIndex = Random.Range(0, extras.Length);
-       Instantiate(extras[randIndex], new Vector3(Screen.width-50f, Screen.height / 8f, 0f), Quaternion.identity, SpawnPosFront.transform).GetComponent<Rigidbody2D>().linearVelocity = new Vector2(speed, 0f);
-     
+        int randIndex = Random.Range(0, extras.Length);
+        Launch(extras[randIndex], new Vector3(Screen.width - 50f, Screen.height / 8f, 0f), Quaternion.identity, SpawnPosFront.transform);
     }
+
     void GenerateCoins()
     {
-        Instantiate(Coins, new Vector3(Random.Range(Screen.width / 2, Screen.width), Random.Range(Screen.height / 4f, Screen.height / 1.5f), 0f), Quaternion.identity, SpawnPosFront.transform);
-
+        Launch(Coins, RandomPickupPosition(0.5f), Quaternion.identity, SpawnPosFront.transform);
     }
 
     void GenerateNewLife()
     {
-        Instantiate(newlive, new Vector3(Random.Range(Screen.width / 1.5f, Screen.width), Random.Range(Screen.height / 4f, Screen.height / 1.5f), 0f), Quaternion.identity, SpawnPos.transform).GetComponent<Rigidbody2D>().linearVelocity = new Vector2(speed * 0.5f, 0f);
+        Launch(newlive, RandomPickupPosition(1f / 1.5f), Quaternion.identity, SpawnPos.transform, 0.5f);
+    }
 
-    } 
     void GenerateMagnet()
     {
-        Instantiate(magnet, new Vector3(Random.Range(Screen.width / 1.5f, Screen.width), Random.Range(Screen.height / 4f, Screen.height / 1.5f), 0f), Quaternion.identity, SpawnPos.transform).GetComponent<Rigidbody2D>().linearVelocity = new Vector2(speed * 0.5f, 0f);
-
+        Launch(magnet, RandomPickupPosition(1f / 1.5f), Quaternion.identity, SpawnPos.transform, 0.5f);
     }
+
     void GenerateSheild()
     {
-        Instantiate(sheild, new Vector3(Random.Range(Screen.width / 1.5f, Screen.width), Random.Range(Screen.height / 4f, Screen.height / 1.5f), 0f), Quaternion.identity, SpawnPos.transform).GetComponent<Rigidbody2D>().linearVelocity = new Vector2(speed * 0.5f, 0f);
-
+        Launch(sheild, RandomPickupPosition(1f / 1.5f), Quaternion.identity, SpawnPos.transform, 0.5f);
     }
-
-   
 
     void GenerateScore2x()
     {
-        Instantiate(score2x, new Vector3(Random.Range(Screen.width / 2, Screen.width), Random.Range(Screen.height / 4f, Screen.height / 1.5f), 0f), Quaternion.identity, SpawnPosFront.transform).GetComponent<Rigidbody2D>().linearVelocity = new Vector2(speed * 0.5f, 0f);
-
+        Launch(score2x, RandomPickupPosition(0.5f), Quaternion.identity, SpawnPosFront.transform, 0.5f);
     }
 
     void GenerateCoin2x()
     {
-        Instantiate(coin2x, new Vector3(Random.Range(Screen.width / 2, Screen.width), Random.Range(Screen.height / 4f, Screen.height / 1.5f), 0f), Quaternion.identity, SpawnPosFront.transform).GetComponent<Rigidbody2D>().linearVelocity = new Vector2(speed * 0.5f, 0f);
-
+        Launch(coin2x, RandomPickupPosition(0.5f), Quaternion.identity, SpawnPosFront.transform, 0.5f);
     }
 
     private void GenerateRandomPowerUps()
@@ -378,8 +427,13 @@ public class GameManager : MonoBehaviour
       
     }
     
+    // Hidden test switch: tapping the life icon 7 times toggles invincibility. Development builds only,
+    // so players can't find it.
     public void EnterGodMode()
     {
+        if (!Debug.isDebugBuild)
+            return;
+
         heartbeat--;
         if(heartbeat<0)
         {
@@ -448,6 +502,8 @@ public class GameManager : MonoBehaviour
     {
         Invisible(player);
         player.transform.position = new Vector3(player.transform.position.x, Screen.height / 2f, 0f);
+        // Resume from level flight instead of the dive that ended the run.
+        player.GetComponent<Rigidbody2D>().linearVelocity = Vector2.zero;
         Time.timeScale = 1;
 
     }
@@ -481,15 +537,14 @@ public class GameManager : MonoBehaviour
        
     }
 
-    IEnumerator Spawner(string methodName, float startTime, float repeatTime)
+    IEnumerator SpawnRepeatedly(System.Action spawn, float firstDelay, System.Func<float> nextDelay)
     {
-        yield return new WaitForSeconds(startTime);
+        yield return new WaitForSeconds(firstDelay);
 
-        while (Spawning == true)
-        { 
-            SendMessage(methodName);
-            repeatTime -= 0.002f;
-            yield return new WaitForSeconds(repeatTime);
+        while (Spawning)
+        {
+            spawn();
+            yield return new WaitForSeconds(nextDelay());
         }
     }
 

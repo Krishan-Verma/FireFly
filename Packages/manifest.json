@@ -1,5 +1,15 @@
 {
+  "scopedRegistries": [
+    {
+      "name": "OpenUPM",
+      "url": "https://package.openupm.com",
+      "scopes": [
+        "com.google"
+      ]
+    }
+  ],
   "dependencies": {
+    "com.google.ads.mobile": "11.7.0",
     "com.unity.2d.animation": "16.0.1",
     "com.unity.2d.pixel-perfect": "6.0.0",
     "com.unity.2d.psdimporter": "15.0.1",
@@ -13,7 +23,6 @@
     "com.unity.inputsystem": "1.20.0",
     "com.unity.mobile.android-logcat": "1.4.7",
     "com.unity.multiplayer.center": "2.0.1",
-    "com.unity.services.levelplay": "9.5.1",
     "com.unity.test-framework": "1.8.0",
     "com.unity.timeline": "6.6.0",
     "com.unity.ugui": "2.6.0",
@@ -52,6 +61,7 @@
     "com.unity.modules.vehicles": "1.0.0",
     "com.unity.modules.video": "1.0.0",
     "com.unity.modules.wind": "1.0.0",
-    "com.unity.modules.xr": "1.0.0"
+    "com.unity.modules.xr": "1.0.0",
+    "com.unity.pipeline": "1.1.0"
   }
 }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- The game draws into the camera cutout, so the ad screen must cover it too, or the game shows through
+       a strip beside the ad. The ad content itself keeps clear of the cutout, so the window's own black
+       background is what fills that strip. -->
+  <style name="FireFlyAdActivityTheme" parent="@android:style/Theme.Translucent">
+    <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    <item name="android:windowBackground">@android:color/black</item>
+  </style>
+</resources>

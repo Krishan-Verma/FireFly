@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "unity": {
+      "type": "stdio",
+      "command": "/Users/krishankumarverma/.unity/bin/unity",
+      "args": ["mcp", "--project-path", "/Users/krishankumarverma/Documents/GitHub/FireFly"],
+      "env": {
+        "UNITY_NO_BANNER": "1",
+        "UNITY_NO_PAGER": "1"
+      }
+    }
+  }
+}

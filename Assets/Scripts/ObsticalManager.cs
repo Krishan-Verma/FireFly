@@ -117,7 +117,8 @@ public class ObsticalManager : MonoBehaviour
         audioSource.PlayOneShot(hitsound);
         GameManager.Instance.lives[GameManager.Instance.live].SetActive(false);
         playerPosition.position = new Vector3(playerPosition.position.x, Screen.height / 2f, 0f);
-
+        // Continue from level flight instead of carrying the old dive into the next hazard.
+        playerPosition.GetComponent<Rigidbody2D>().linearVelocity = Vector2.zero;
     }
 
     public void End(PlayerManager player)

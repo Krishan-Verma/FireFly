@@ -1752,6 +1752,17 @@ MonoBehaviour:
   scoreIncrement: 1
   coinIncrement: 1
   speed: -200
+  startSpeed: 300
+  maxSpeed: 700
+  rampDuration: 150
+  startObstacleGap: 1200
+  minObstacleGap: 900
+  jumpSpeed: 200
+  gravity: 235
+  maxFallSpeed: 250
+  maxTilt: 0
+  tiltResponse: 6
+  pullUpTime: 0.25
   GodMode: 0
   IsDead: 0
   magnetEnabled: 0
@@ -4873,6 +4884,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   AdPanel: {fileID: 74743040}
   NoAdPanel: {fileID: 2006680387}
+  PrivacyButton: {fileID: 0}
 --- !u!4 &1311923842
 Transform:
   m_ObjectHideFlags: 0

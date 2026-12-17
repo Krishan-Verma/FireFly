@@ -9,17 +9,15 @@ public class PlayerManager : MonoBehaviour
     
     PlayerAction playerAction;
 
-    public static Rigidbody2D rb;
+    Rigidbody2D rb;
+    // Seconds left in the pull-up that a tap starts.
+    float pullUpLeft;
     public AudioSource audioSource;
     public Animator animator;
 
-    float Upforce = 175f;
-    float Downforce = -150f;
-    float jumprefactor;
-
     private void Awake()
     {
-        jumprefactor = Screen.width / Screen.height;
+        rb = GetComponent<Rigidbody2D>();
         audioSource = GetComponent<AudioSource>();
         playerAction = new PlayerAction();
         
@@ -43,22 +41,46 @@ public class PlayerManager : MonoBehaviour
     private void Start()
     {
         animator = GetComponent<Animator>();
-        rb = GetComponent<Rigidbody2D>();
+        // Gravity is applied below, scaled to the screen; the physics engine's own gravity is not.
+        rb.gravityScale = 0f;
+        // Smooths the plane's movement between physics steps on 90/120 Hz screens.
+        rb.interpolation = RigidbodyInterpolation2D.Interpolate;
+        // Keeps the plane level when it bumps into the grass or an obstacle.
+        rb.freezeRotation = true;
         PlaneSound();
     }
-    void Update()
-    {
-        
-      rb.linearVelocity += new Vector2(0f, Downforce*Time.deltaTime*jumprefactor);
-        
 
+    void FixedUpdate()
+    {
+        GameManager game = GameManager.Instance;
+        float scale = GameManager.Scale;
+
+        Vector2 velocity = rb.linearVelocity;
+        if (pullUpLeft > 0f)
+        {
+            // Swing from the fall into the climb over a few physics steps: flipping direction in one step
+            // looks like bouncing off the air. The rate reaches full climb from full fall in pullUpTime.
+            pullUpLeft -= Time.fixedDeltaTime;
+            float rate = (game.jumpSpeed + game.maxFallSpeed) / game.pullUpTime;
+            velocity.y = Mathf.MoveTowards(velocity.y, game.jumpSpeed * scale, rate * scale * Time.fixedDeltaTime);
+        }
+        else
+        {
+            velocity.y = Mathf.Max(velocity.y - game.gravity * scale * Time.fixedDeltaTime, -game.maxFallSpeed * scale);
+        }
+        rb.linearVelocity = velocity;
     }
 
     public void Jump(InputAction.CallbackContext obj)
     {
-       if(Time.timeScale!=0)
-        rb.AddForce(new Vector2(0f, Upforce*jumprefactor),ForceMode2D.Impulse);
-        
+        if (Time.timeScale == 0)
+            return;
+
+        // Every tap gives the same lift, however fast the plane was falling or climbing.
+        if (GameManager.Instance.pullUpTime > 0f)
+            pullUpLeft = GameManager.Instance.pullUpTime;
+        else
+            rb.linearVelocity = new Vector2(rb.linearVelocity.x, GameManager.Instance.jumpSpeed * GameManager.Scale);
     }
 
     public void Exit(InputAction.CallbackContext obj)

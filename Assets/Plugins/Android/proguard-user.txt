@@ -1,0 +1,4 @@
+# The Google Mobile Ads plugin ships bridge classes for both of its Android SDKs. FireFly uses the
+# standard SDK (play-services-ads), so the Next-Gen SDK those bridges reference is not in the build,
+# and R8 stops the release build on the missing classes unless told they are expected.
+-dontwarn com.google.android.libraries.ads.mobile.sdk.**

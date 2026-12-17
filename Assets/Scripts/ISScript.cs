@@ -1,26 +1,39 @@
 using System;
 using System.Collections;
+using System.Threading;
+using GoogleMobileAds.Api;
+using GoogleMobileAds.Ump.Api;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
-using Unity.Services.LevelPlay;
 
+// Rewarded ads through Google AdMob. The class keeps its old name because buttons in the Game and
+// Main Menu scenes call ISScript.ShowRewardedAd.
 public class ISScript : MonoBehaviour
 {
-    const string appKey = "1942a5b85";
-    // Rewarded ad unit ID for this app, from the LevelPlay dashboard's Ad Units page.
-    const string rewardedAdUnitId = "o1mvnyjcotsveeqs";
+    // Google's test rewarded ad unit. Before release, replace it with the app's own rewarded ad unit
+    // ID from the AdMob dashboard (Apps > FireFly > Ad units). The AdMob app ID is set separately in
+    // Assets > Google Mobile Ads > Settings.
+    const string rewardedAdUnitId = "ca-app-pub-3940256099942544/5224354917";
 
     public GameObject AdPanel;
     public GameObject NoAdPanel;
+    [Tooltip("Optional. Opens Google's privacy options form; shown only where the user must be able to change consent (EEA, UK).")]
+    public GameObject PrivacyButton;
     public static ISScript Instance;
 
     public static event Action OnAdRewarded;
 
-    // ISScript is placed in several scenes, but the SDK and the ad are set up once per session.
+    // ISScript is placed in several scenes, but consent, the SDK and the ad are set up once per session.
     static bool isInitStarted;
-    static LevelPlayRewardedAd rewardedAd;
+    static bool isAdsInitStarted;
+    static bool isAdsInitialized;
+    static bool isLoading;
+    static RewardedAd rewardedAd;
     static bool isRewardEarned;
+
+    // The ads and consent SDKs call back on their own threads; Unity objects may only be touched on the main thread.
+    static SynchronizationContext mainThread;
 
     private void Awake()
     {
@@ -29,50 +42,99 @@ public class ISScript : MonoBehaviour
 
     void Start()
     {
+        UpdatePrivacyButton();
         if (isInitStarted)
         {
-            if (rewardedAd != null && !rewardedAd.IsAdReady())
-                rewardedAd.LoadAd();
+            LoadRewardedAd();
             return;
         }
 
         isInitStarted = true;
-        LevelPlay.OnInitSuccess += SdkInitializationCompletedEvent;
-        LevelPlay.OnInitFailed += SdkInitializationFailedEvent;
-        LevelPlay.Init(appKey);
+        mainThread = SynchronizationContext.Current;
+#if !UNITY_EDITOR
+        GatherConsentAndInitialize();
+#endif
     }
 
-    static void SdkInitializationCompletedEvent(LevelPlayConfiguration config)
+    static void RunOnMainThread(Action action)
     {
-        LevelPlay.ValidateIntegration();
-
-        rewardedAd = new LevelPlayRewardedAd(rewardedAdUnitId);
-        rewardedAd.OnAdRewarded += (adInfo, reward) => GrantReward();
-        rewardedAd.OnAdClosed += adInfo =>
-        {
-            if (Instance != null)
-                Instance.StartCoroutine(Instance.OfferAdAgainIfNotRewarded());
-            rewardedAd.LoadAd();
-        };
-        rewardedAd.OnAdDisplayFailed += (adInfo, error) =>
-        {
-            Debug.LogWarning("Rewarded ad failed to show: " + error);
-            if (Instance != null)
-                Instance.ShowNoAdPanel();
-            rewardedAd.LoadAd();
-        };
-        rewardedAd.OnAdLoadFailed += error => Debug.LogWarning("Rewarded ad failed to load: " + error);
-        rewardedAd.LoadAd();
+        mainThread.Post(_ => action(), null);
     }
 
-    static void SdkInitializationFailedEvent(LevelPlayInitError error)
+    // Google requires consent before ads can be requested in the EEA and UK. The form only appears there,
+    // and only once a GDPR message is published in AdMob > Privacy & messaging.
+    static void GatherConsentAndInitialize()
     {
-        Debug.LogWarning("LevelPlay init failed: " + error);
+        ConsentInformation.Update(new ConsentRequestParameters(), updateError => RunOnMainThread(() =>
+        {
+            if (updateError != null)
+            {
+                Debug.LogWarning("Consent info update failed: " + updateError.Message);
+                InitializeAdsIfAllowed();
+                return;
+            }
 
-        // Try again when the next scene loads.
-        LevelPlay.OnInitSuccess -= SdkInitializationCompletedEvent;
-        LevelPlay.OnInitFailed -= SdkInitializationFailedEvent;
-        isInitStarted = false;
+            ConsentForm.LoadAndShowConsentFormIfRequired(formError => RunOnMainThread(() =>
+            {
+                if (formError != null)
+                    Debug.LogWarning("Consent form failed: " + formError.Message);
+                if (Instance != null)
+                    Instance.UpdatePrivacyButton();
+                InitializeAdsIfAllowed();
+            }));
+        }));
+
+        // Consent given in an earlier session lets ads start loading while the update runs.
+        InitializeAdsIfAllowed();
+    }
+
+    static void InitializeAdsIfAllowed()
+    {
+        if (isAdsInitStarted || !ConsentInformation.CanRequestAds())
+            return;
+
+        isAdsInitStarted = true;
+        MobileAds.Initialize(status => RunOnMainThread(() =>
+        {
+            isAdsInitialized = true;
+            LoadRewardedAd();
+        }));
+    }
+
+    static void LoadRewardedAd()
+    {
+        if (!isAdsInitialized || isLoading || (rewardedAd != null && rewardedAd.CanShowAd()))
+            return;
+
+        // A rewarded ad can be shown only once.
+        rewardedAd?.Destroy();
+        rewardedAd = null;
+        isLoading = true;
+
+        RewardedAd.Load(rewardedAdUnitId, new AdRequest(), (ad, error) => RunOnMainThread(() =>
+        {
+            isLoading = false;
+            if (error != null || ad == null)
+            {
+                Debug.LogWarning("Rewarded ad failed to load: " + error?.GetMessage());
+                return;
+            }
+
+            rewardedAd = ad;
+            ad.OnAdFullScreenContentClosed += () => RunOnMainThread(() =>
+            {
+                if (Instance != null)
+                    Instance.StartCoroutine(Instance.OfferAdAgainIfNotRewarded());
+                LoadRewardedAd();
+            });
+            ad.OnAdFullScreenContentFailed += showError => RunOnMainThread(() =>
+            {
+                Debug.LogWarning("Rewarded ad failed to show: " + showError?.GetMessage());
+                if (Instance != null)
+                    Instance.ShowNoAdPanel();
+                LoadRewardedAd();
+            });
+        }));
     }
 
     //Rewarded
@@ -80,20 +142,37 @@ public class ISScript : MonoBehaviour
     {
         isRewardEarned = false;
 #if UNITY_EDITOR
-        // LevelPlay's own Editor test ad can't be closed when Active Input Handling is
-        // "Input System Package", and its timer stops while the game is paused.
+        // Stand-in for a real ad, so the revive flow can be tested in the Editor without the ads SDK.
         StartCoroutine(ShowEditorTestAd());
 #else
-        if (rewardedAd != null && rewardedAd.IsAdReady())
+        if (rewardedAd != null && rewardedAd.CanShowAd())
         {
-            rewardedAd.ShowAd();
+            rewardedAd.Show(reward => RunOnMainThread(GrantReward));
         }
         else
         {
             ShowNoAdPanel();
-            rewardedAd?.LoadAd();
+            LoadRewardedAd();
         }
 #endif
+    }
+
+    // For PrivacyButton's OnClick.
+    public void ShowPrivacyOptions()
+    {
+        ConsentForm.ShowPrivacyOptionsForm(error => RunOnMainThread(() =>
+        {
+            if (error != null)
+                Debug.LogWarning("Privacy options form failed: " + error.Message);
+            UpdatePrivacyButton();
+        }));
+    }
+
+    void UpdatePrivacyButton()
+    {
+        if (PrivacyButton != null)
+            PrivacyButton.SetActive(ConsentInformation.PrivacyOptionsRequirementStatus
+                                    == PrivacyOptionsRequirementStatus.Required);
     }
 
     static void GrantReward()
