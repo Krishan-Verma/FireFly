@@ -61,11 +61,12 @@ public class ISScript : MonoBehaviour
         mainThread.Post(_ => action(), null);
     }
 
-    // Google requires consent before ads can be requested in the EEA and UK. The form only appears there,
-    // and only once a GDPR message is published in AdMob > Privacy & messaging.
+    // Google's consent SDK decides whether ads may be requested (it matters in the EEA, UK and Switzerland).
+    // FireFly is made for children, so every player is reported as under the age of consent.
     static void GatherConsentAndInitialize()
     {
-        ConsentInformation.Update(new ConsentRequestParameters(), updateError => RunOnMainThread(() =>
+        var request = new ConsentRequestParameters { TagForUnderAgeOfConsent = true };
+        ConsentInformation.Update(request, updateError => RunOnMainThread(() =>
         {
             if (updateError != null)
             {
@@ -94,6 +95,13 @@ public class ISScript : MonoBehaviour
             return;
 
         isAdsInitStarted = true;
+        // FireFly is made for children. Google Play's Families policy and AdMob require every ad request
+        // to be treated as for a child (no personalised ads) and limited to ads suitable for all ages.
+        MobileAds.SetRequestConfiguration(new RequestConfiguration
+        {
+            AgeRestrictedTreatment = AgeRestrictedTreatment.Child,
+            MaxAdContentRating = MaxAdContentRating.G,
+        });
         MobileAds.Initialize(status => RunOnMainThread(() =>
         {
             isAdsInitialized = true;
