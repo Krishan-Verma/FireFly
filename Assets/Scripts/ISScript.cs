@@ -11,10 +11,12 @@ using UnityEngine.UI;
 // Main Menu scenes call ISScript.ShowRewardedAd.
 public class ISScript : MonoBehaviour
 {
-    // Google's test rewarded ad unit. Before release, replace it with the app's own rewarded ad unit
-    // ID from the AdMob dashboard (Apps > FireFly > Ad units). The AdMob app ID is set separately in
-    // Assets > Google Mobile Ads > Settings.
-    const string rewardedAdUnitId = "ca-app-pub-3940256099942544/5224354917";
+    // FireFly's rewarded ad unit ("FireFly Revive" in AdMob) in release builds. Development builds use
+    // Google's sample unit instead, so testing on a real phone never requests or taps real ads, which
+    // AdMob treats as invalid traffic. The AdMob app ID is set in Assets > Google Mobile Ads > Settings.
+    const string releaseRewardedAdUnitId = "ca-app-pub-5212675031474880/7947449688";
+    const string testRewardedAdUnitId = "ca-app-pub-3940256099942544/5224354917";
+    static string RewardedAdUnitId => Debug.isDebugBuild ? testRewardedAdUnitId : releaseRewardedAdUnitId;
 
     public GameObject AdPanel;
     public GameObject NoAdPanel;
@@ -119,7 +121,7 @@ public class ISScript : MonoBehaviour
         rewardedAd = null;
         isLoading = true;
 
-        RewardedAd.Load(rewardedAdUnitId, new AdRequest(), (ad, error) => RunOnMainThread(() =>
+        RewardedAd.Load(RewardedAdUnitId, new AdRequest(), (ad, error) => RunOnMainThread(() =>
         {
             isLoading = false;
             if (error != null || ad == null)
